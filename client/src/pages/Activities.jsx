@@ -3,9 +3,9 @@ import { NavLink, useNavigate } from "react-router-dom";
 import {
   ShieldCheck, LayoutDashboard, FolderOpen, Users,
   Share2, Activity, LogOut, RefreshCw, Upload,
-  Download, Eye, Trash2, Lock, FileText, Clock
+  Download, Eye, Trash2, Lock, FileText, Clock, Menu
 } from "lucide-react";
-import { useAuth } from "../context/AuthContext";
+import { useAuth } from "../context/useAuth";
 import api from "../services/api";
 
 const activityIcons = {
@@ -24,6 +24,7 @@ export default function Activities() {
   const [activities, setActivities] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [menuOpen, setMenuOpen] = useState(false);
 
   const fetchActivities = async () => {
     setLoading(true);
@@ -49,7 +50,7 @@ export default function Activities() {
   };
 
   useEffect(() => {
-    fetchActivities();
+    void Promise.resolve().then(fetchActivities);
   }, []);
 
   const handleLogout = () => {
@@ -103,7 +104,8 @@ export default function Activities() {
 
   return (
     <div className="dg-app">
-      <aside className="dg-sidebar">
+      {menuOpen && <div className="dg-sidebar-overlay" onClick={() => setMenuOpen(false)} />}
+      <aside className={`dg-sidebar ${menuOpen ? "open" : ""}`}>
         <div className="dg-brand">
             <img src="/docguard-logo.png" alt="DocGuard" className="dg-sidebar-logo"/>
         </div>
@@ -111,23 +113,23 @@ export default function Activities() {
         <p className="dg-workspace-label">WORKSPACE</p>
 
         <nav className="dg-navigation">
-          <NavLink to="/dashboard" className="dg-nav-item">
+          <NavLink to="/dashboard" className="dg-nav-item" onClick={() => setMenuOpen(false)}>
             <LayoutDashboard size={19} /> Dashboard
           </NavLink>
 
-          <NavLink to="/documents" className="dg-nav-item">
+          <NavLink to="/documents" className="dg-nav-item" onClick={() => setMenuOpen(false)}>
             <FolderOpen size={19} /> My Documents
           </NavLink>
 
-          <NavLink to="/shared-with-me" className="dg-nav-item">
+          <NavLink to="/shared-with-me" className="dg-nav-item" onClick={() => setMenuOpen(false)}>
             <Users size={19} /> Shared With Me
           </NavLink>
 
-          <NavLink to="/shared-by-me" className="dg-nav-item">
+          <NavLink to="/shared-by-me" className="dg-nav-item" onClick={() => setMenuOpen(false)}>
             <Share2 size={19} /> Shared By Me
           </NavLink>
 
-          <NavLink to="/activities" className="dg-nav-item">
+          <NavLink to="/activities" className="dg-nav-item" onClick={() => setMenuOpen(false)}>
             <Activity size={19} /> Activity
           </NavLink>
         </nav>
@@ -151,9 +153,14 @@ export default function Activities() {
 
       <main className="dg-main">
         <header className="dg-topbar">
-          <div>
-            <span className="muted">Workspace / Security</span>
-            <h2>Activity History</h2>
+          <div className="dg-topbar-left">
+            <button className="dg-menu-button" onClick={() => setMenuOpen(true)} aria-label="Open menu">
+              <Menu size={20} />
+            </button>
+            <div>
+              <span className="muted">Workspace / Security</span>
+              <h2>Activity History</h2>
+            </div>
           </div>
 
           <button
@@ -187,10 +194,10 @@ export default function Activities() {
           {loading ? (
             <div className="dg-empty">
               <RefreshCw size={25} />
-              <p>Loading activity history...</p>
+              <p role="status" aria-live="polite">Loading activity history...</p>
             </div>
           ) : error ? (
-            <div className="dg-error">{error}</div>
+            <div className="dg-error" role="alert">{error}</div>
           ) : activities.length === 0 ? (
             <div className="dg-empty">
               <Activity size={38} />

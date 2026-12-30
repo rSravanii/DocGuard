@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Lock, Mail, ShieldCheck } from "lucide-react";
-import { useAuth } from "../context/AuthContext";
+import { useAuth } from "../context/useAuth";
 
 export default function Login() {
   const { login } = useAuth();
@@ -11,9 +11,12 @@ export default function Login() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const submitting = useRef(false);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (submitting.current) return;
+    submitting.current = true;
     setError("");
     setLoading(true);
 
@@ -23,6 +26,7 @@ export default function Login() {
     } catch (err) {
       setError(err.response?.data?.message || "Login failed");
     } finally {
+      submitting.current = false;
       setLoading(false);
     }
   };
@@ -53,11 +57,11 @@ export default function Login() {
           </div>
 
           {error && (
-            <div className="dg-auth-error">{error}</div>
+            <div className="dg-auth-error" role="alert">{error}</div>
           )}
 
-          <form onSubmit={handleSubmit}>
-            <label className="dg-auth-label">
+          <form onSubmit={handleSubmit} aria-busy={loading}>
+            <label className="dg-auth-label" htmlFor="login-email">
               Email Address
             </label>
 
@@ -65,6 +69,9 @@ export default function Login() {
               <Mail size={19} />
               <input
                 type="email"
+                id="login-email"
+                autoComplete="email"
+                maxLength={254}
                 placeholder="Enter your email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
@@ -72,7 +79,7 @@ export default function Login() {
               />
             </div>
 
-            <label className="dg-auth-label">
+            <label className="dg-auth-label" htmlFor="login-password">
               Password
             </label>
 
@@ -80,6 +87,8 @@ export default function Login() {
               <Lock size={19} />
               <input
                 type="password"
+                id="login-password"
+                autoComplete="current-password"
                 placeholder="Enter your password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}

@@ -1,12 +1,28 @@
 import { useEffect, useState } from "react";
 import { NavLink, useNavigate } from "react-router-dom";
 import {
-  ShieldCheck, LayoutDashboard, FolderOpen, Users,
+  LayoutDashboard, FolderOpen, Users,
   Share2, Activity, LogOut, FileText, Download,
-  Eye, RefreshCw, Lock
+  Eye, RefreshCw, Lock, Menu
 } from "lucide-react";
-import { useAuth } from "../context/AuthContext";
+import { useAuth } from "../context/useAuth";
 import api from "../services/api";
+
+const getRequestErrorMessage = async (error, fallback) => {
+  const data = error.response?.data;
+
+  if (typeof Blob !== "undefined" && data instanceof Blob) {
+    try {
+      const body = await data.text();
+      const parsed = JSON.parse(body);
+      return typeof parsed.message === "string" ? parsed.message : fallback;
+    } catch {
+      return fallback;
+    }
+  }
+
+  return typeof data?.message === "string" ? data.message : fallback;
+};
 
 export default function SharedWithMe() {
   const { user, logout } = useAuth();
@@ -17,6 +33,7 @@ export default function SharedWithMe() {
   const [error, setError] = useState("");
   const [previewUrl, setPreviewUrl] = useState("");
   const [previewName, setPreviewName] = useState("");
+  const [menuOpen, setMenuOpen] = useState(false);
 
   const userId = user?._id || user?.id;
 
@@ -44,8 +61,12 @@ export default function SharedWithMe() {
   };
 
   useEffect(() => {
-    fetchDocuments();
+    void Promise.resolve().then(fetchDocuments);
   }, []);
+
+  useEffect(() => () => {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+  }, [previewUrl]);
 
   const getMyPermission = (doc) => {
     const share = doc.sharedWith?.find((item) => {
@@ -71,7 +92,7 @@ export default function SharedWithMe() {
       setPreviewUrl(url);
       setPreviewName(doc.originalName || doc.fileName);
     } catch (err) {
-      alert(err.response?.data?.message || "Preview failed.");
+      alert(await getRequestErrorMessage(err, "Preview failed."));
     }
   };
 
@@ -91,14 +112,13 @@ export default function SharedWithMe() {
       link.click();
       link.remove();
 
-      URL.revokeObjectURL(url);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (err) {
-      alert(err.response?.data?.message || "Download failed.");
+      alert(await getRequestErrorMessage(err, "Download failed."));
     }
   };
 
   const closePreview = () => {
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
     setPreviewUrl("");
     setPreviewName("");
   };
@@ -120,7 +140,8 @@ export default function SharedWithMe() {
 
   return (
     <div className="dg-app">
-      <aside className="dg-sidebar">
+      {menuOpen && <div className="dg-sidebar-overlay" onClick={() => setMenuOpen(false)} />}
+      <aside className={`dg-sidebar ${menuOpen ? "open" : ""}`}>
         <div className="dg-brand">
             <img src="/docguard-logo.png" alt="DocGuard" className="dg-sidebar-logo"/>
         </div>
@@ -128,23 +149,23 @@ export default function SharedWithMe() {
         <p className="dg-workspace-label">WORKSPACE</p>
 
         <nav className="dg-navigation">
-          <NavLink to="/dashboard" className="dg-nav-item">
+          <NavLink to="/dashboard" className="dg-nav-item" onClick={() => setMenuOpen(false)}>
             <LayoutDashboard size={19} /> Dashboard
           </NavLink>
 
-          <NavLink to="/documents" className="dg-nav-item">
+          <NavLink to="/documents" className="dg-nav-item" onClick={() => setMenuOpen(false)}>
             <FolderOpen size={19} /> My Documents
           </NavLink>
 
-          <NavLink to="/shared-with-me" className="dg-nav-item">
+          <NavLink to="/shared-with-me" className="dg-nav-item" onClick={() => setMenuOpen(false)}>
             <Users size={19} /> Shared With Me
           </NavLink>
 
-          <NavLink to="/shared-by-me" className="dg-nav-item">
+          <NavLink to="/shared-by-me" className="dg-nav-item" onClick={() => setMenuOpen(false)}>
             <Share2 size={19} /> Shared By Me
           </NavLink>
 
-          <NavLink to="/activities" className="dg-nav-item">
+          <NavLink to="/activities" className="dg-nav-item" onClick={() => setMenuOpen(false)}>
             <Activity size={19} /> Activity
           </NavLink>
         </nav>
@@ -168,9 +189,14 @@ export default function SharedWithMe() {
 
       <main className="dg-main">
         <header className="dg-topbar">
-          <div>
-            <span className="muted">Workspace / Documents</span>
-            <h2>Shared With Me</h2>
+          <div className="dg-topbar-left">
+            <button className="dg-menu-button" onClick={() => setMenuOpen(true)} aria-label="Open menu">
+              <Menu size={20} />
+            </button>
+            <div>
+              <span className="muted">Workspace / Documents</span>
+              <h2>Shared With Me</h2>
+            </div>
           </div>
 
           <button
@@ -204,10 +230,10 @@ export default function SharedWithMe() {
           {loading ? (
             <div className="dg-empty">
               <RefreshCw size={25} />
-              <p>Loading shared documents...</p>
+              <p role="status" aria-live="polite">Loading shared documents...</p>
             </div>
           ) : error ? (
-            <div className="dg-error">{error}</div>
+            <div className="dg-error" role="alert">{error}</div>
           ) : documents.length === 0 ? (
             <div className="dg-empty">
               <FileText size={38} />
@@ -274,6 +300,7 @@ export default function SharedWithMe() {
                             <button
                               className="dg-icon-btn"
                               title="Preview"
+                              aria-label={`Preview ${doc.originalName || doc.fileName}`}
                               onClick={() => handlePreview(doc)}
                             >
                               <Eye size={17} />
@@ -283,6 +310,7 @@ export default function SharedWithMe() {
                               <button
                                 className="dg-icon-btn"
                                 title="Download"
+                                aria-label={`Download ${doc.originalName || doc.fileName}`}
                                 onClick={() => handleDownload(doc)}
                               >
                                 <Download size={17} />
@@ -307,10 +335,10 @@ export default function SharedWithMe() {
 
       {previewUrl && (
         <div className="dg-preview-backdrop">
-          <div className="dg-preview-modal">
+          <div className="dg-preview-modal" role="dialog" aria-modal="true" aria-labelledby="shared-preview-title">
             <div className="dg-preview-header">
-              <strong>{previewName}</strong>
-              <button onClick={closePreview}>✕</button>
+              <strong id="shared-preview-title">{previewName}</strong>
+              <button onClick={closePreview} aria-label="Close preview">✕</button>
             </div>
 
             <iframe
@@ -323,4 +351,4 @@ export default function SharedWithMe() {
       )}
     </div>
   );
-}   
+}

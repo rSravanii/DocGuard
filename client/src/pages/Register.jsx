@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ShieldCheck, Mail, Lock, User } from "lucide-react";
-import { useAuth } from "../context/AuthContext";
+import { useAuth } from "../context/useAuth";
 
 export default function Register() {
   const { register } = useAuth();
@@ -12,9 +12,12 @@ export default function Register() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const submitting = useRef(false);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (submitting.current) return;
+    submitting.current = true;
     setError("");
     setLoading(true);
 
@@ -24,6 +27,7 @@ export default function Register() {
     } catch (err) {
       setError(err.response?.data?.message || "Registration failed");
     } finally {
+      submitting.current = false;
       setLoading(false);
     }
   };
@@ -53,12 +57,12 @@ export default function Register() {
           </div>
 
           {error && (
-            <div className="dg-auth-error">{error}</div>
+            <div className="dg-auth-error" role="alert">{error}</div>
           )}
 
-          <form onSubmit={handleSubmit}>
+          <form onSubmit={handleSubmit} aria-busy={loading}>
 
-            <label className="dg-auth-label">
+            <label className="dg-auth-label" htmlFor="register-name">
               Full Name
             </label>
 
@@ -66,6 +70,9 @@ export default function Register() {
               <User size={19} />
               <input
                 type="text"
+                id="register-name"
+                autoComplete="name"
+                maxLength={100}
                 placeholder="Enter your full name"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
@@ -73,7 +80,7 @@ export default function Register() {
               />
             </div>
 
-            <label className="dg-auth-label">
+            <label className="dg-auth-label" htmlFor="register-email">
               Email Address
             </label>
 
@@ -81,6 +88,9 @@ export default function Register() {
               <Mail size={19} />
               <input
                 type="email"
+                id="register-email"
+                autoComplete="email"
+                maxLength={254}
                 placeholder="Enter your email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
@@ -88,7 +98,7 @@ export default function Register() {
               />
             </div>
 
-            <label className="dg-auth-label">
+            <label className="dg-auth-label" htmlFor="register-password">
               Password
             </label>
 
@@ -96,8 +106,11 @@ export default function Register() {
               <Lock size={19} />
               <input
                 type="password"
-                placeholder="Minimum 8 characters"
+                id="register-password"
+                autoComplete="new-password"
+                placeholder="8 to 256 characters"
                 minLength={8}
+                maxLength={256}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 required

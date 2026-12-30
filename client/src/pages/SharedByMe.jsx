@@ -1,11 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { NavLink, useNavigate } from "react-router-dom";
 import {
-  ShieldCheck, LayoutDashboard, FolderOpen, Users,
+  LayoutDashboard, FolderOpen, Users,
   Share2, Activity, LogOut, FileText, RefreshCw,
-  Trash2, Lock, Clock
+  Trash2, Lock, Clock, Menu
 } from "lucide-react";
-import { useAuth } from "../context/AuthContext";
+import { useAuth } from "../context/useAuth";
 import api from "../services/api";
 
 export default function SharedByMe() {
@@ -15,6 +15,10 @@ export default function SharedByMe() {
   const [documents, setDocuments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+  const [revoking, setRevoking] = useState(null);
+  const revokeInFlight = useRef(false);
+  const [menuOpen, setMenuOpen] = useState(false);
 
   const fetchDocuments = async () => {
     setLoading(true);
@@ -40,28 +44,34 @@ export default function SharedByMe() {
   };
 
   useEffect(() => {
-    fetchDocuments();
+    void Promise.resolve().then(fetchDocuments);
   }, []);
 
   const handleRevoke = async (documentId, userId, recipientName) => {
+    if (revokeInFlight.current) return;
     const confirmed = window.confirm(
       `Revoke document access for ${recipientName}?`
     );
 
     if (!confirmed) return;
 
+    revokeInFlight.current = true;
+    setRevoking(`${documentId}-${userId}`);
     try {
       await api.delete(
         `/documents/${documentId}/share/${userId}`
       );
 
-      alert("Access revoked successfully!");
+      setMessage("Access revoked successfully.");
       await fetchDocuments();
     } catch (err) {
-      alert(
+      setError(
         err.response?.data?.message ||
         "Unable to revoke access."
       );
+    } finally {
+      revokeInFlight.current = false;
+      setRevoking(null);
     }
   };
 
@@ -83,7 +93,8 @@ export default function SharedByMe() {
 
   return (
     <div className="dg-app">
-      <aside className="dg-sidebar">
+      {menuOpen && <div className="dg-sidebar-overlay" onClick={() => setMenuOpen(false)} />}
+      <aside className={`dg-sidebar ${menuOpen ? "open" : ""}`}>
         <div className="dg-brand">
             <img src="/docguard-logo.png" alt="DocGuard" className="dg-sidebar-logo"/>
         </div>
@@ -91,23 +102,23 @@ export default function SharedByMe() {
         <p className="dg-workspace-label">WORKSPACE</p>
 
         <nav className="dg-navigation">
-          <NavLink to="/dashboard" className="dg-nav-item">
+          <NavLink to="/dashboard" className="dg-nav-item" onClick={() => setMenuOpen(false)}>
             <LayoutDashboard size={19} /> Dashboard
           </NavLink>
 
-          <NavLink to="/documents" className="dg-nav-item">
+          <NavLink to="/documents" className="dg-nav-item" onClick={() => setMenuOpen(false)}>
             <FolderOpen size={19} /> My Documents
           </NavLink>
 
-          <NavLink to="/shared-with-me" className="dg-nav-item">
+          <NavLink to="/shared-with-me" className="dg-nav-item" onClick={() => setMenuOpen(false)}>
             <Users size={19} /> Shared With Me
           </NavLink>
 
-          <NavLink to="/shared-by-me" className="dg-nav-item">
+          <NavLink to="/shared-by-me" className="dg-nav-item" onClick={() => setMenuOpen(false)}>
             <Share2 size={19} /> Shared By Me
           </NavLink>
 
-          <NavLink to="/activities" className="dg-nav-item">
+          <NavLink to="/activities" className="dg-nav-item" onClick={() => setMenuOpen(false)}>
             <Activity size={19} /> Activity
           </NavLink>
         </nav>
@@ -131,9 +142,14 @@ export default function SharedByMe() {
 
       <main className="dg-main">
         <header className="dg-topbar">
-          <div>
-            <span className="muted">Workspace / Sharing</span>
-            <h2>Shared By Me</h2>
+          <div className="dg-topbar-left">
+            <button className="dg-menu-button" onClick={() => setMenuOpen(true)} aria-label="Open menu">
+              <Menu size={20} />
+            </button>
+            <div>
+              <span className="muted">Workspace / Sharing</span>
+              <h2>Shared By Me</h2>
+            </div>
           </div>
 
           <button
@@ -144,6 +160,9 @@ export default function SharedByMe() {
             <RefreshCw size={16} /> Refresh
           </button>
         </header>
+
+        {error && <div className="dg-error" role="alert">{error}</div>}
+        {message && <div className="success" role="status" aria-live="polite">{message}</div>}
 
         <section className="dg-welcome">
           <div>
@@ -172,10 +191,10 @@ export default function SharedByMe() {
           {loading ? (
             <div className="dg-empty">
               <RefreshCw size={25} />
-              <p>Loading shared documents...</p>
+              <p role="status" aria-live="polite">Loading shared documents...</p>
             </div>
           ) : error ? (
-            <div className="dg-error">{error}</div>
+            <div className="dg-error" role="alert">{error}</div>
           ) : documents.length === 0 ? (
             <div className="dg-empty">
               <Share2 size={38} />
@@ -261,7 +280,8 @@ export default function SharedByMe() {
                           <td>
                             <button
                               className="dg-revoke-btn"
-                              disabled={!recipientId}
+                              disabled={!recipientId || revoking === `${doc._id}-${recipientId}`}
+                              aria-label={`Revoke access to ${doc.originalName || doc.fileName} for ${recipientName}`}
                               onClick={() =>
                                 handleRevoke(
                                   doc._id,

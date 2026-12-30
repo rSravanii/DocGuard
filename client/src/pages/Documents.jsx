@@ -1,12 +1,12 @@
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { NavLink, useNavigate } from "react-router-dom";
 import {
   ShieldCheck, LayoutDashboard, FolderOpen, Users, Share2,
   Activity, Upload, LogOut, FileText, Download, Trash2,
-  Eye, RefreshCw, Menu, X, Lock, Plus, Copy, Clock
+  Eye, RefreshCw, Menu, X, Lock
 } from "lucide-react";
-import { useAuth } from "../context/AuthContext";
+import { useAuth } from "../context/useAuth";
 import api from "../services/api";
 
 const formatSize = (bytes = 0) => {
@@ -17,6 +17,22 @@ const formatSize = (bytes = 0) => {
 
 const formatDate = (date) =>
   date ? new Date(date).toLocaleDateString() : "—";
+
+const getRequestErrorMessage = async (error, fallback) => {
+  const data = error.response?.data;
+
+  if (typeof Blob !== "undefined" && data instanceof Blob) {
+    try {
+      const body = await data.text();
+      const parsed = JSON.parse(body);
+      return typeof parsed.message === "string" ? parsed.message : fallback;
+    } catch {
+      return fallback;
+    }
+  }
+
+  return typeof data?.message === "string" ? data.message : fallback;
+};
 
 export default function Documents() {
   const navigate = useNavigate();
@@ -36,6 +52,12 @@ export default function Documents() {
   const [permission, setPermission] = useState("view");
   const [expiresAt, setExpiresAt] = useState("");
   const [sharing, setSharing] = useState(false);
+  const uploadInFlight = useRef(false);
+  const shareInFlight = useRef(false);
+  const deleteInFlight = useRef(false);
+  const revokeInFlight = useRef(false);
+  const [pendingDeleteId, setPendingDeleteId] = useState(null);
+  const [pendingRevokeKey, setPendingRevokeKey] = useState(null);
 
   const [preview, setPreview] = useState(null);
   const [previewLoading, setPreviewLoading] = useState(false);
@@ -62,8 +84,12 @@ export default function Documents() {
   };
 
   useEffect(() => {
-    fetchDocuments();
+    void Promise.resolve().then(fetchDocuments);
   }, []);
+
+  useEffect(() => () => {
+    if (preview?.url) URL.revokeObjectURL(preview.url);
+  }, [preview]);
 
   const handleLogout = () => {
     logout();
@@ -72,14 +98,15 @@ export default function Documents() {
 
   const handleUpload = async (event) => {
     event.preventDefault();
+    if (uploadInFlight.current) return;
 
     if (!file) {
       setError("Please select a document first.");
       return;
     }
 
-    if (file.size > 5 * 1024 * 1024) {
-      setError("File size must be below 5 MB.");
+    if (file.size > 25 * 1024 * 1024) {
+      setError("File size must be 25 MB or smaller.");
       return;
     }
 
@@ -90,11 +117,15 @@ export default function Documents() {
       "text/plain",
       "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
     ];
+    const supportedExtensions = [".pdf", ".jpg", ".jpeg", ".png", ".txt", ".docx"];
+    const extension = file.name.toLowerCase().match(/\.[^.]+$/)?.[0];
 
-    if (!allowedTypes.includes(file.type)) {
-      setError("Unsupported file type. Please select PDF, JPG, PNG, TXT or DOCX.");
+    if (!allowedTypes.includes(file.type) && !supportedExtensions.includes(extension)) {
+      setError("Unsupported file type. Please select PDF, JPG, JPEG, PNG, TXT or DOCX.");
       return;
     }
+
+    uploadInFlight.current = true;
 
     const formData = new FormData();
     formData.append("document", file);
@@ -116,6 +147,7 @@ export default function Documents() {
     } catch (err) {
       setError(err.response?.data?.message || "Document upload failed.");
     } finally {
+      uploadInFlight.current = false;
       setUploading(false);
     }
   };
@@ -136,7 +168,7 @@ export default function Documents() {
 
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (err) {
-      alert(err.response?.data?.message || "Download failed.");
+      alert(await getRequestErrorMessage(err, "Download failed."));
     }
   };
 
@@ -152,24 +184,26 @@ export default function Documents() {
       const url = URL.createObjectURL(response.data);
       setPreview({ url, name: doc.originalName });
     } catch (err) {
-      setError(err.response?.data?.message || "Preview is unavailable.");
+      setError(await getRequestErrorMessage(err, "Preview is unavailable."));
     } finally {
       setPreviewLoading(false);
     }
   };
 
   const closePreview = () => {
-    if (preview?.url) URL.revokeObjectURL(preview.url);
     setPreview(null);
   };
 
   const handleDelete = async (doc) => {
+    if (deleteInFlight.current) return;
     const confirmed = window.confirm(
       `Delete "${doc.originalName}" permanently?`
     );
 
     if (!confirmed) return;
 
+    deleteInFlight.current = true;
+    setPendingDeleteId(doc._id);
     try {
       await api.delete(`/documents/${doc._id}`);
       setDocuments((previous) =>
@@ -181,6 +215,9 @@ export default function Documents() {
       setMessage("Document deleted successfully.");
     } catch (err) {
       setError(err.response?.data?.message || "Document deletion failed.");
+    } finally {
+      deleteInFlight.current = false;
+      setPendingDeleteId(null);
     }
   };
 
@@ -195,12 +232,14 @@ export default function Documents() {
 
   const handleShare = async (event) => {
     event.preventDefault();
+    if (shareInFlight.current) return;
 
     if (!recipientEmail.trim()) {
       setError("Enter the recipient's registered email address.");
       return;
     }
 
+    shareInFlight.current = true;
     setSharing(true);
     setError("");
     setMessage("");
@@ -218,21 +257,29 @@ export default function Documents() {
     } catch (err) {
       setError(err.response?.data?.message || "Unable to share document.");
     } finally {
+      shareInFlight.current = false;
       setSharing(false);
     }
   };
 
   const handleRevoke = async (docId, userId) => {
+    const revokeKey = `${docId}-${userId}`;
+    if (revokeInFlight.current) return;
     if (!window.confirm("Revoke this user's access to the document?")) {
       return;
     }
 
+    revokeInFlight.current = true;
+    setPendingRevokeKey(revokeKey);
     try {
       await api.delete(`/documents/${docId}/share/${userId}`);
       setMessage("Document access revoked.");
       await fetchDocuments();
     } catch (err) {
       setError(err.response?.data?.message || "Unable to revoke access.");
+    } finally {
+      revokeInFlight.current = false;
+      setPendingRevokeKey(null);
     }
   };
 
@@ -323,8 +370,8 @@ export default function Documents() {
           </button>
         </header>
 
-        {error && <div className="dg-error">{error}</div>}
-        {message && <div className="success">{message}</div>}
+        {error && <div className="dg-error" role="alert">{error}</div>}
+        {message && <div className="success" role="status" aria-live="polite">{message}</div>}
 
         <section className="dg-stats-grid">
           <div className="dg-stat-card">
@@ -365,13 +412,13 @@ export default function Documents() {
             <Upload size={21} />
           </div>
 
-          <form onSubmit={handleUpload}>
+          <form onSubmit={handleUpload} aria-busy={uploading}>
             <label className="dg-drop-area" htmlFor="dg-file-input">
               <div className="dg-upload-icon"><Upload size={27} /></div>
               <strong>{file ? file.name : "Choose a file to upload"}</strong>
               <span>
-                Click to browse your device · PDF, JPG, PNG, TXT or DOCX ·
-                Maximum 5 MB
+                Click to browse your device · PDF, JPG, JPEG, PNG, TXT or DOCX ·
+                Maximum 25 MB
               </span>
             </label>
 
@@ -424,7 +471,7 @@ export default function Documents() {
           </div>
 
           {loading ? (
-            <div className="dg-empty">Loading your documents...</div>
+            <div className="dg-empty" role="status" aria-live="polite">Loading your documents...</div>
           ) : documents.length === 0 ? (
             <div className="dg-empty">
               <FolderOpen size={38} />
@@ -463,6 +510,7 @@ export default function Documents() {
                           <button
                             className="dg-icon-btn"
                             title="Preview"
+                            aria-label={`Preview ${doc.originalName}`}
                             onClick={() => handlePreview(doc)}
                           >
                             <Eye size={16} />
@@ -470,6 +518,7 @@ export default function Documents() {
                           <button
                             className="dg-icon-btn"
                             title="Download"
+                            aria-label={`Download ${doc.originalName}`}
                             onClick={() => handleDownload(doc._id, doc.originalName)}
                           >
                             <Download size={16} />
@@ -477,6 +526,7 @@ export default function Documents() {
                           <button
                             className="dg-icon-btn"
                             title="Share"
+                            aria-label={`Share ${doc.originalName}`}
                             onClick={() => openShare(doc)}
                           >
                             <Share2 size={16} />
@@ -484,6 +534,8 @@ export default function Documents() {
                           <button
                             className="dg-icon-btn danger"
                             title="Delete"
+                            aria-label={`Delete ${doc.originalName}`}
+                            disabled={pendingDeleteId === doc._id}
                             onClick={() => handleDelete(doc)}
                           >
                             <Trash2 size={16} />
@@ -544,6 +596,8 @@ export default function Documents() {
                         <td>
                           <button
                             className="dg-revoke-btn"
+                            disabled={pendingRevokeKey === `${doc._id}-${share.user?._id || share.user}`}
+                            aria-label={`Revoke access to ${doc.originalName}`}
                             onClick={() =>
                               handleRevoke(
                                 doc._id,
@@ -573,11 +627,14 @@ export default function Documents() {
         <div className="dg-modal-backdrop" onClick={() => setShareDocument(null)}>
           <div
             className="dg-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="share-modal-title"
             onClick={(event) => event.stopPropagation()}
           >
             <div className="dg-modal-heading">
               <div>
-                <h2>Share Document</h2>
+                <h2 id="share-modal-title">Share Document</h2>
                 <p>{shareDocument.originalName}</p>
               </div>
               <button
@@ -588,20 +645,23 @@ export default function Documents() {
               </button>
             </div>
 
-            <form onSubmit={handleShare}>
-              <label>Recipient email</label>
+            <form onSubmit={handleShare} aria-busy={sharing}>
+              <label htmlFor="share-recipient-email">Recipient email</label>
               <input
                 className="dg-modal-input"
                 type="email"
+                id="share-recipient-email"
+                autoComplete="email"
                 placeholder="Enter registered user's email"
                 value={recipientEmail}
                 onChange={(event) => setRecipientEmail(event.target.value)}
                 required
               />
 
-              <label>Access permission</label>
+              <label htmlFor="share-permission">Access permission</label>
               <select
                 className="dg-modal-input"
+                id="share-permission"
                 value={permission}
                 onChange={(event) => setPermission(event.target.value)}
               >
@@ -609,13 +669,12 @@ export default function Documents() {
                 <option value="download">View and download</option>
               </select>
 
-              <label>Access expiry (optional)</label>
+              <label htmlFor="share-expiry">Access expiry (optional)</label>
               <input
                 className="dg-modal-input"
                 type="datetime-local"
+                id="share-expiry"
                 value={expiresAt}
-                min={new Date(Date.now() - new Date().getTimezoneOffset() * 60000)
-                  .toISOString().slice(0, 16)}
                 onChange={(event) => setExpiresAt(event.target.value)}
               />
 
@@ -638,9 +697,9 @@ export default function Documents() {
 
       {preview && (
         <div className="dg-preview-backdrop">
-          <div className="dg-preview-modal">
+          <div className="dg-preview-modal" role="dialog" aria-modal="true" aria-labelledby="document-preview-title">
             <div className="dg-preview-header">
-              <strong>{preview.name}</strong>
+              <strong id="document-preview-title">{preview.name}</strong>
               <button onClick={closePreview} aria-label="Close preview">
                 <X size={20} />
               </button>

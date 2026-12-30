@@ -13,7 +13,9 @@ DocGuard aims to simplify document sharing by providing authentication, access c
 - **User Registration:** Allows new users to create an account.
 - **User Login:** Provides authenticated access to the application.
 - **Document Upload:** Allows users to upload documents.
+- **Upload Validation:** Accepts PDF, JPG, JPEG, PNG, TXT, and DOCX files up to 25 MiB, with server-side extension/MIME checks and format signature checks where practical.
 - **Document Sharing:** Enables users to share documents with registered users.
+- **Permission and Expiry:** Supports view-only or view-and-download access with optional expiry and owner-controlled revocation.
 - **Shared With Me:** Displays documents received from other users.
 - **Shared By Me:** Displays documents shared with other users.
 - **Activity Logs:** Displays document-related activities.
@@ -88,7 +90,7 @@ flowchart TD
 
 Make sure the following are installed:
 
-- Node.js
+- Node.js `20.19+` or `22.12+` (matching the installed Vite and backend package requirements)
 - npm
 - MongoDB Atlas account
 - Git
@@ -101,69 +103,65 @@ git clone YOUR_GITHUB_REPOSITORY_URL
 cd DocGuard
 ```
 
-### 2. Backend Setup
+### 2. Configure the Backend
 
-Navigate to the server directory:
+Copy `server/.env.example` to `server/.env`. Set `MONGO_URI` to a MongoDB Atlas connection URI, replace `JWT_SECRET` with a unique random value, and configure `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, and `SUPABASE_BUCKET`. The configured Supabase bucket must be private and allow files up to 25 MiB and the supported document MIME types. The service-role key belongs only in the backend environment and must never be added to the frontend. Production requires a JWT secret of at least 32 bytes and an HTTPS `CLIENT_URL` containing only the frontend origin (no path or trailing slash).
+
+For Atlas, use a dedicated least-privilege database user, keep TLS enabled, and restrict the Atlas network access list to the backend’s known egress addresses where possible. Never commit `.env` files.
+
+### 3. Configure the Frontend
+
+Copy `client/.env.example` to `client/.env.local`. Set `VITE_API_URL` to the API base URL ending in `/api`. The development default is `http://localhost:5000/api`; production should use the HTTPS API origin or `/api` when a same-origin reverse proxy routes API requests to the backend. `VITE_*` values are public build-time configuration and must never contain secrets.
+
+### 4. Install and Run Locally
+
+In one terminal:
 
 ```bash
 cd server
-```
-
-Install dependencies:
-
-```bash
 npm install
-```
-
-Create a `.env` file inside the server folder and configure the required environment variables:
-
-```env
-PORT=5000
-MONGO_URI=your_mongodb_connection_string
-JWT_SECRET=your_secret_key
-```
-
-Replace the example values with your actual configuration. Use the exact variable names required by your backend code.
-
-Start the backend server:
-
-```bash
 npm run dev
 ```
 
-If the development script is not available, use the start command defined in package.json.
-
-### 3. Frontend Setup
-
-Open a new terminal and navigate to the client directory:
+In another terminal:
 
 ```bash
 cd client
-```
-
-Install dependencies:
-
-```bash
 npm install
-```
-
-Check the backend API URL configured in the frontend API service file.
-
-Start the frontend:
-
-```bash
 npm run dev
 ```
 
-### 4. Open the Application
+Open the frontend URL shown by Vite, usually `http://localhost:5173`.
 
-Open the local URL displayed in the frontend terminal, usually:
+### 5. Tests and Build Checks
 
-```text
-http://localhost:5173
+Backend API tests use mocked Mongoose models and an isolated temporary upload directory; they do not connect to the configured Atlas database.
+
+```bash
+cd server
+npm test
 ```
 
-The frontend and backend should both be running.
+```bash
+cd client
+npm run lint
+npm run build
+```
+
+### 6. Production Deployment Checklist
+
+- Set `NODE_ENV=production`, `MONGO_URI`, a new strong `JWT_SECRET`, `CLIENT_URL`, and `PORT` in the deployment platform’s secret/configuration settings.
+- Set `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, and `SUPABASE_BUCKET` in the backend environment. Keep the bucket private; the backend checks this and verifies the bucket's size and MIME restrictions at startup. Never place the service-role key in frontend build variables.
+- Use HTTPS at the frontend and API, normally through the deployment platform’s TLS endpoint or a trusted reverse proxy.
+- Configure the frontend host to send a restrictive Content-Security-Policy, HSTS, `X-Content-Type-Options: nosniff`, and a suitable Referrer-Policy. The current preview uses `blob:` frames and the stylesheet imports Google Fonts, so account for those exact origins (`frame-src blob:` and Google Fonts in the relevant font/style directives) if retaining those features.
+- If the backend sits behind a reverse proxy, set `TRUST_PROXY_HOPS` to the exact number of trusted hops. Do not trust arbitrary forwarded headers from direct public clients.
+- The login and registration limits use the built-in in-memory rate-limit store. If running multiple backend instances, configure a shared rate-limit store before relying on a cluster-wide limit.
+- Set `VITE_API_URL` at frontend build time to the HTTPS API base URL. If using `/api`, configure the hosting reverse proxy to forward it to the backend.
+- New document files are stored in the private Supabase bucket. The backend uses a private local staging directory only while validating and transferring each upload, then removes the staged file. Ensure the backend runtime can write to its staging directory.
+- Configure Atlas with a dedicated database user and restrictive network access; verify the deployment host can reach Atlas.
+- Keep environment variables out of client bundles except non-secret `VITE_*` settings. Review the deployment artifact and repository status for accidental private files before release.
+
+Deployment cannot be completed from this repository alone: the hosting provider, TLS endpoint, Atlas network allowlist, and Supabase project/private bucket must be configured by the project owner.
 
 ### 5. Using the Application
 
@@ -204,33 +202,17 @@ The following screenshots show the main pages and functionality of DocGuard.
 
 Demo Video: ([https://drive.google.com/file/d/1ToHmKGiXhwfeHaiKG8lGc01p0MK80y6-/view?usp=drivesdk](https://drive.google.com/file/d/1ToHmKGiXhwfeHaiKG8lGc01p0MK80y6-/view?usp=drivesdk)
 
-## 7. Testing
-
-The application is tested through manual testing of its major workflows and API operations.
-
-| Test Case | Expected Result |
-|---|---|
-| User Registration | A new user account should be created successfully. |
-| User Login | Registered users should be able to log in. |
-| Invalid Login | Invalid credentials should be rejected. |
-| Document Upload | The selected document should be uploaded successfully. |
-| Document Sharing | A document should be shared with a registered user. |
-| Shared With Me | The recipient should be able to view documents shared with them. |
-| Shared By Me | The sender should be able to view documents they have shared. |
-| Activity Logs | Available document activities should be displayed. |
-| Access Control | Unauthorized document access should be restricted. |
-
-Testing is performed to verify that the main application workflows operate as expected and that invalid requests are handled appropriately.
-
-## 8. Known Limitations
+## 7. Known Limitations
 
 - The application currently focuses on individual user accounts and document sharing.
 - Advanced enterprise-level role management is not included.
 - Document version management is outside the current project scope.
-- Automated malware scanning is not included.
+- Automated malware scanning is not included. File extension, MIME and signature checks are type checks, not malware scanning.
+- JWT sessions are stateless and expire after one day; client logout clears local storage but does not revoke a token already copied from the browser.
+- Production file persistence depends on a configured private Supabase Storage bucket and the backend service-role key.
 - The application requires a working internet connection when using MongoDB Atlas.
 
-## 9. Code0 VS Code extension Usage Experience
+## 8. Code0 VS Code extension Usage Experience
 
 Code0 was used as a development assistant while building DocGuard. It helped with understanding code, reviewing implementation ideas, and working through development issues. The suggestions were reviewed and tested during development rather than being accepted without checking.
 

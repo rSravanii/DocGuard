@@ -1,13 +1,13 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate, NavLink } from "react-router-dom";
 import {
   ShieldCheck, FileText, Upload, LogOut,
-  FolderOpen, RefreshCw, Users, Activity,
+  FolderOpen, Users, Activity,
   LayoutDashboard, Share2, Clock, Download,
-  Trash2, Menu, X, Lock
+  Trash2, Menu, Lock
 } from "lucide-react";
 
-import { useAuth } from "../context/AuthContext";
+import { useAuth } from "../context/useAuth";
 import api from "../services/api";
 
 export default function Dashboard() {
@@ -21,6 +21,7 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
+  const deleteInFlight = useRef(false);
 
   const fetchDashboard = async () => {
     try {
@@ -68,7 +69,7 @@ export default function Dashboard() {
   };
 
   useEffect(() => {
-    fetchDashboard();
+    void Promise.resolve().then(fetchDashboard);
   }, []);
 
   const handleLogout = () => {
@@ -99,12 +100,14 @@ export default function Dashboard() {
   };
 
   const handleDelete = async (id) => {
+    if (deleteInFlight.current) return;
     const confirmed = window.confirm(
       "Are you sure you want to permanently delete this document?"
     );
 
     if (!confirmed) return;
 
+    deleteInFlight.current = true;
     try {
       await api.delete(`/documents/${id}`);
       setDocuments((previous) =>
@@ -116,6 +119,8 @@ export default function Dashboard() {
         err.response?.data?.message ||
         "Document deletion failed"
       );
+    } finally {
+      deleteInFlight.current = false;
     }
   };
 
@@ -257,7 +262,7 @@ export default function Dashboard() {
         </header>
 
         {error && (
-          <div className="dg-error">
+          <div className="dg-error" role="alert">
             {error}
           </div>
         )}
@@ -372,6 +377,7 @@ export default function Dashboard() {
                     <button
                       className="dg-icon-btn"
                       title="Download"
+                      aria-label={`Download ${doc.originalName}`}
                       onClick={() =>
                         handleDownload(doc._id, doc.originalName)
                       }
@@ -382,6 +388,7 @@ export default function Dashboard() {
                     <button
                       className="dg-icon-btn danger"
                       title="Delete"
+                      aria-label={`Delete ${doc.originalName}`}
                       onClick={() => handleDelete(doc._id)}
                     >
                       <Trash2 size={18} />

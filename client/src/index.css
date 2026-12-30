@@ -31,6 +31,15 @@
   box-sizing: border-box;
 }
 
+:where(a, button, input, select, textarea):focus-visible {
+  outline: 3px solid rgba(102, 88, 232, 0.75);
+  outline-offset: 3px;
+}
+
+button:disabled {
+  cursor: not-allowed;
+}
+
 html {
   min-width: 320px;
   scroll-behavior: smooth;

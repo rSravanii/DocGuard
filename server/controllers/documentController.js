@@ -1,10 +1,15 @@
 const Document = require("../models/Document");
 const User = require("../models/User");
+const fsSync = require("node:fs");
 const fs = require("fs/promises");
+const { pipeline } = require("node:stream/promises");
+const storage = require("../services/storageService");
 const logActivity = require("../utils/logActivity");
 
 // UPLOAD DOCUMENT
 exports.uploadDocument = async (req, res) => {
+  let storagePath;
+  let objectUploaded = false;
   try {
     if (!req.file) {
       return res.status(400).json({
@@ -12,10 +17,19 @@ exports.uploadDocument = async (req, res) => {
       });
     }
 
+    storagePath = req.file.filename;
+    await storage.uploadObject(
+      storagePath,
+      req.file.path,
+      req.file.mimetype,
+      req.file.size
+    );
+    objectUploaded = true;
+
     const document = await Document.create({
       fileName: req.file.filename,
       originalName: req.file.originalname,
-      filePath: req.file.path,
+      storagePath,
       mimeType: req.file.mimetype,
       fileSize: req.file.size,
       owner: req.user._id
@@ -40,13 +54,19 @@ exports.uploadDocument = async (req, res) => {
     });
 
   } catch (error) {
-    if (req.file) {
-      await fs.unlink(req.file.path).catch(() => {});
+    if (objectUploaded) {
+      await storage.deleteObject(storagePath).catch(() => {
+        console.error("Failed to clean up an incomplete document upload.");
+      });
     }
 
     res.status(500).json({
       message: "Document upload failed"
     });
+  } finally {
+    if (req.file?.path) {
+      await fs.unlink(req.file.path).catch(() => {});
+    }
   }
 };
 
@@ -72,9 +92,9 @@ exports.getDocuments = async (req, res) => {
 // SHARE DOCUMENT
 exports.shareDocument = async (req, res) => {
   try {
-    const { recipientEmail, permission, expiresAt } = req.body;
+    const { recipientEmail, permission, expiresAt } = req.body || {};
 
-    if (!recipientEmail || !recipientEmail.trim()) {
+    if (typeof recipientEmail !== "string" || !recipientEmail.trim()) {
       return res.status(400).json({
         message: "Recipient email is required"
       });
@@ -114,6 +134,12 @@ exports.shareDocument = async (req, res) => {
     }
 
     let expiryDate = null;
+
+    if (expiresAt !== undefined && expiresAt !== null && typeof expiresAt !== "string") {
+      return res.status(400).json({
+        message: "Expiry must be a valid date"
+      });
+    }
 
     if (expiresAt) {
       expiryDate = new Date(expiresAt);
@@ -190,9 +216,17 @@ exports.getSharedWithMe = async (req, res) => {
       .populate("owner", "name email")
       .sort({ createdAt: -1 });
 
+    const recipientDocuments = documents.map((document) => {
+      const safeDocument = document.toObject();
+      safeDocument.sharedWith = document.sharedWith.filter((share) =>
+        share.user.equals(req.user._id)
+      );
+      return safeDocument;
+    });
+
     res.json({
       count: documents.length,
-      documents
+      documents: recipientDocuments
     });
 
   } catch (error) {
@@ -293,7 +327,7 @@ exports.previewDocument = async (req, res) => {
           }
         }
       ]
-    }).select("+filePath");
+    }).select("+filePath +storagePath");
 
     if (!document) {
       return res.status(404).json({
@@ -301,33 +335,27 @@ exports.previewDocument = async (req, res) => {
       });
     }
 
+    const source = document.storagePath
+      ? await storage.getObjectStream(document.storagePath)
+      : { stream: fsSync.createReadStream(document.filePath), contentLength: null };
     res.setHeader("Content-Type", document.mimeType);
     res.setHeader("Content-Disposition", "inline");
+    if (source.contentLength) res.setHeader("Content-Length", source.contentLength);
+    await pipeline(source.stream, res);
 
-    res.sendFile(document.filePath, async (error) => {
-      if (error) {
-        console.error("Preview error:", error.message);
-
-        if (!res.headersSent) {
-          res.status(500).json({
-            message: "Unable to preview document"
-          });
-        }
-        return;
-      }
-
-      await logActivity({
-        actor: req.user._id,
-        document: document._id,
-        action: "view",
-        details: `Viewed ${document.originalName}`
-      });
+    await logActivity({
+      actor: req.user._id,
+      document: document._id,
+      action: "view",
+      details: `Viewed ${document.originalName}`
     });
 
   } catch (error) {
-    res.status(500).json({
-      message: "Unable to preview document"
-    });
+    if (!res.headersSent) {
+      res.status(500).json({ message: "Unable to preview document" });
+    } else {
+      res.destroy(error);
+    }
   }
 };
 
@@ -351,7 +379,7 @@ exports.downloadDocument = async (req, res) => {
           }
         }
       ]
-    }).select("+filePath");
+    }).select("+filePath +storagePath");
 
     if (!document) {
       return res.status(404).json({
@@ -359,34 +387,27 @@ exports.downloadDocument = async (req, res) => {
       });
     }
 
-    res.download(
-      document.filePath,
-      document.originalName,
-      async (error) => {
-        if (error) {
-          console.error("Download error:", error.message);
+    const source = document.storagePath
+      ? await storage.getObjectStream(document.storagePath)
+      : { stream: fsSync.createReadStream(document.filePath), contentLength: null };
+    res.setHeader("Content-Type", document.mimeType);
+    res.attachment(document.originalName);
+    if (source.contentLength) res.setHeader("Content-Length", source.contentLength);
+    await pipeline(source.stream, res);
 
-          if (!res.headersSent) {
-            res.status(500).json({
-              message: "Download failed"
-            });
-          }
-          return;
-        }
-
-        await logActivity({
-          actor: req.user._id,
-          document: document._id,
-          action: "download",
-          details: `Downloaded ${document.originalName}`
-        });
-      }
-    );
+    await logActivity({
+      actor: req.user._id,
+      document: document._id,
+      action: "download",
+      details: `Downloaded ${document.originalName}`
+    });
 
   } catch (error) {
-    res.status(500).json({
-      message: "Unable to download document"
-    });
+    if (!res.headersSent) {
+      res.status(500).json({ message: "Unable to download document" });
+    } else {
+      res.destroy(error);
+    }
   }
 };
 
@@ -396,7 +417,7 @@ exports.deleteDocument = async (req, res) => {
     const document = await Document.findOne({
       _id: req.params.id,
       owner: req.user._id
-    }).select("+filePath");
+    }).select("+filePath +storagePath");
 
     if (!document) {
       return res.status(404).json({
@@ -404,9 +425,13 @@ exports.deleteDocument = async (req, res) => {
       });
     }
 
-    await fs.unlink(document.filePath).catch((error) => {
-      if (error.code !== "ENOENT") throw error;
-    });
+    if (document.storagePath) {
+      await storage.deleteObject(document.storagePath);
+    } else if (document.filePath) {
+      await fs.unlink(document.filePath).catch((error) => {
+        if (error.code !== "ENOENT") throw error;
+      });
+    }
 
     await logActivity({
       actor: req.user._id,

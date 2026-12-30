@@ -24,7 +24,7 @@ router.get("/shared-with-me", getSharedWithMe);
 router.get("/shared-by-me", getSharedByMe);
 
 // Upload and list documents
-router.post("/", upload.single("document"), uploadDocument);
+router.post("/", upload, uploadDocument);
 router.get("/", getDocuments);
 
 // Sharing and access management
